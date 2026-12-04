@@ -158,6 +158,15 @@
   .plan-group-title{ font-size:0.82rem; font-weight:700; color:var(--ink); margin:20px 0 10px; }
   li.course.blocked{ background:var(--locked-bg); }
   li.course.planned{ background:var(--plan-bg); }
+  li.course.recover{ background:#FFFBEB; }
+  .recover-badge{
+    font-size:0.68rem; color:#B45309; background:#FEF3C7;
+    border-radius:6px; padding:2px 8px; white-space:nowrap; flex-basis:100%; margin-top:4px;
+  }
+  .recover-tag{
+    font-size:0.66rem; color:#B45309; background:#FEF3C7; border-radius:6px;
+    padding:2px 7px; margin-left:6px; white-space:nowrap;
+  }
   .plan-summary{
     border:1px solid var(--plan); background:var(--plan-bg); color:var(--ink); border-radius:12px;
     padding:12px 18px; font-size:0.82rem; margin-bottom:14px;
@@ -284,6 +293,8 @@
       <span class="save-status">Marca las materias que planeas cursar el próximo semestre</span>
     </div>
     <div class="plan-summary" id="planSummary"></div>
+    <div class="plan-group-title" id="recoverTitle" style="display:none">Pendientes por recuperar (notas D y F)</div>
+    <ul class="courses" id="listRecuperar"></ul>
     <div class="plan-group-title">Disponibles ahora (prerrequisitos cumplidos)</div>
     <ul class="courses" id="listDisponibles"></ul>
     <div class="plan-group-title">Bloqueadas (faltan prerrequisitos)</div>
@@ -1851,6 +1862,11 @@ function renderYearProgress(){
   }
 }
 
+function isRecovery(course){
+  const g = state.grades[course.code];
+  return (!!state.checked[course.code] && g === 'D') || (!state.checked[course.code] && g === 'F');
+}
+
 function renderMaterias(){
   const container = document.getElementById('semestres');
   container.innerHTML = '';
@@ -1870,6 +1886,7 @@ function renderMaterias(){
       const isChecked = !!state.checked[code];
       const unlocked = prereqsMet(course);
       const li = document.createElement('li');
+      const isFailed = !isChecked && state.grades[code] === 'F';
       li.className = 'course' + (isChecked ? ' done' : '') + (!isChecked && !unlocked ? ' locked' : '');
       const cbId = 'cb-'+code;
       const gradeVal = state.grades[code] !== undefined ? state.grades[code] : '';
@@ -1879,8 +1896,9 @@ function renderMaterias(){
       li.innerHTML = `
         <input type="checkbox" id="${cbId}" ${isChecked ? 'checked' : ''}>
         <label class="name-label" for="${cbId}"><span class="code">${code}</span><span class="name${isChecked?' done-text':''}">${name}</span></label>
-        ${isChecked ? `<span class="grade-label">Nota:</span><select class="grade-input" data-code="${code}">${gradeOptions}</select>` : ''}
+        ${(isChecked || isFailed) ? `<span class="grade-label">Nota:</span><select class="grade-input" data-code="${code}">${gradeOptions}</select>` : ''}
         <span class="cre">${cre} cr</span>
+        ${isRecovery(course) ? `<span class="recover-tag">${isFailed ? 'Reprobada (F): pendiente por recuperar' : 'Pendiente por recuperar'}</span>` : ''}
         ${(!isChecked && !unlocked) ? `<span class="lock-badge">Requiere: ${preLabel(course)}</span>` : ''}
       `;
       li.querySelector('input[type=checkbox]').addEventListener('change', (e)=>toggleChecked(code, e.target.checked));
@@ -1897,8 +1915,28 @@ function renderPlanificador(){
   const disp = document.getElementById('listDisponibles');
   const bloq = document.getElementById('listBloqueadas');
   disp.innerHTML = ''; bloq.innerHTML = '';
-  const pending = allCourses().filter(c => !state.checked[c.code]);
+  const rec = document.getElementById('listRecuperar');
+  rec.innerHTML = '';
+  const pending = allCourses().filter(c => !state.checked[c.code] && state.grades[c.code] !== 'F');
   let plannedCredits = 0, plannedCount = 0;
+
+  const recovery = allCourses().filter(isRecovery);
+  document.getElementById('recoverTitle').style.display = recovery.length ? '' : 'none';
+  recovery.forEach(course => {
+    const isPlanned = !!state.planned[course.code];
+    if(isPlanned){ plannedCredits += course.credits; plannedCount++; }
+    const li = document.createElement('li');
+    li.className = 'course recover' + (isPlanned ? ' planned' : '');
+    const cbId = 'rec-'+course.code;
+    li.innerHTML = `
+      <input type="checkbox" id="${cbId}" ${isPlanned?'checked':''}>
+      <label class="name-label" for="${cbId}"><span class="code">${course.code}</span><span class="name">${course.name}</span><br><span class="grade-label">${course.sem}</span></label>
+      <span class="cre">${course.credits} cr</span>
+      <span class="recover-badge">${state.grades[course.code]==='F' ? 'Pendiente por recuperar: reprobada con F, debe cursarse de nuevo' : 'Pendiente por recuperar: aprobada con D, incluirla en algún semestre para mejorar la calificación'}</span>
+    `;
+    li.querySelector('input').addEventListener('change', (e)=>togglePlanned(course.code, e.target.checked));
+    rec.appendChild(li);
+  });
 
   pending.forEach(course => {
     const unlocked = prereqsMet(course);
@@ -1926,13 +1964,15 @@ function renderPlanificador(){
 function renderAll(){ renderSummary(); renderYearProgress(); renderMaterias(); renderPlanificador(); }
 
 async function toggleChecked(code, value){
-  if(value){ state.checked[code] = true; } else { delete state.checked[code]; delete state.grades[code]; }
+  if(value){ state.checked[code] = true; if(state.grades[code] === 'F') delete state.grades[code]; } else { delete state.checked[code]; delete state.grades[code]; }
   renderAll();
   await saveState();
 }
 async function setGrade(code, value){
   if(value === '') delete state.grades[code]; else state.grades[code] = value;
-  renderSummary();
+  if(value === 'F') delete state.checked[code];
+  if(value !== 'D' && value !== 'F') delete state.planned[code];
+  renderAll();
   await saveState();
 }
 async function togglePlanned(code, value){
